@@ -1,0 +1,91 @@
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CUSTOMER
+  RESTAURANT
+  RIDER
+  ADMIN
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  PLACED
+  ACCEPTED
+  READY
+  PICKED_UP
+  DELIVERED
+  CANCELLED
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  role         Role
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  restaurant   Restaurant?
+  rider        Rider?
+  orders       Order[]  @relation("CustomerOrders")
+}
+
+model Restaurant {
+  id        String   @id @default(uuid())
+  name      String
+  latitude  Float
+  longitude Float
+  ownerId   String   @unique
+  createdAt DateTime @default(now())
+
+  owner  User    @relation(fields: [ownerId], references: [id])
+  orders Order[]
+}
+
+model Rider {
+  id          String   @id @default(uuid())
+  userId      String   @unique
+  capacity    Int      @default(2)
+  activeLoad  Int      @default(0)
+  isAvailable Boolean  @default(true)
+  lastSeenAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+model Order {
+  id           String      @id @default(uuid())
+  customerId   String
+  restaurantId String
+  status       OrderStatus @default(PENDING_PAYMENT)
+  total        Decimal     @db.Decimal(10, 2)
+  idempotencyKey String
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  customer   User        @relation("CustomerOrders", fields: [customerId], references: [id])
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id])
+  items      OrderItem[]
+
+  @@unique([customerId, idempotencyKey])
+  @@index([restaurantId, status])
+  @@index([customerId, createdAt])
+}
+
+model OrderItem {
+  id        String  @id @default(uuid())
+  orderId   String
+  name      String
+  quantity  Int
+  unitPrice Decimal @db.Decimal(10, 2)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
