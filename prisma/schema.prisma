@@ -1,4 +1,3 @@
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -32,9 +31,9 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  restaurant   Restaurant?
-  rider        Rider?
-  orders       Order[]  @relation("CustomerOrders")
+  restaurant Restaurant?
+  rider      Rider?
+  orders     Order[]     @relation("CustomerOrders")
 }
 
 model Restaurant {
@@ -45,35 +44,38 @@ model Restaurant {
   ownerId   String   @unique
   createdAt DateTime @default(now())
 
-  owner  User    @relation(fields: [ownerId], references: [id])
-  orders Order[]
+  owner     User       @relation(fields: [ownerId], references: [id])
+  orders    Order[]
+  menuItems MenuItem[]
 }
 
 model Rider {
-  id          String   @id @default(uuid())
-  userId      String   @unique
-  capacity    Int      @default(2)
-  activeLoad  Int      @default(0)
-  isAvailable Boolean  @default(true)
+  id          String    @id @default(uuid())
+  userId      String    @unique
+  capacity    Int       @default(2)
+  activeLoad  Int       @default(0)
+  isAvailable Boolean   @default(true)
   lastSeenAt  DateTime?
-  createdAt   DateTime @default(now())
+  createdAt   DateTime  @default(now())
 
   user User @relation(fields: [userId], references: [id])
 }
 
 model Order {
-  id           String      @id @default(uuid())
-  customerId   String
-  restaurantId String
-  status       OrderStatus @default(PENDING_PAYMENT)
-  total        Decimal     @db.Decimal(10, 2)
+  id             String      @id @default(uuid())
+  customerId     String
+  restaurantId   String
+  status         OrderStatus @default(PENDING_PAYMENT)
+  total          Decimal     @db.Decimal(10, 2)
   idempotencyKey String
-  createdAt    DateTime    @default(now())
-  updatedAt    DateTime    @updatedAt
+  requestHash    String
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
 
-  customer   User        @relation("CustomerOrders", fields: [customerId], references: [id])
-  restaurant Restaurant @relation(fields: [restaurantId], references: [id])
+  customer   User         @relation("CustomerOrders", fields: [customerId], references: [id])
+  restaurant Restaurant   @relation(fields: [restaurantId], references: [id])
   items      OrderItem[]
+  events     OrderEvent[]
 
   @@unique([customerId, idempotencyKey])
   @@index([restaurantId, status])
@@ -81,11 +83,39 @@ model Order {
 }
 
 model OrderItem {
-  id        String  @id @default(uuid())
+  id         String  @id @default(uuid())
+  orderId    String
+  menuItemId String
+  name       String
+  quantity   Int
+  unitPrice  Decimal @db.Decimal(10, 2)
+
+  order    Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItem MenuItem @relation(fields: [menuItemId], references: [id])
+}
+
+model OrderEvent {
+  id        String      @id @default(uuid())
   orderId   String
-  name      String
-  quantity  Int
-  unitPrice Decimal @db.Decimal(10, 2)
+  status    OrderStatus
+  note      String?
+  createdAt DateTime    @default(now())
 
   order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+}
+
+model MenuItem {
+  id           String   @id @default(uuid())
+  restaurantId String
+  name         String
+  price        Decimal  @db.Decimal(10, 2)
+  isAvailable  Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  restaurant Restaurant  @relation(fields: [restaurantId], references: [id])
+  orderItems OrderItem[]
+
+  @@index([restaurantId, isAvailable])
 }
