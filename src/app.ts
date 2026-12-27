@@ -43,12 +43,12 @@ const swaggerOptions: swaggerJsdoc.Options = {
       description: "Food delivery dispatch backend API",
     },
 
-    servers: [
-      {
-        url: "http://localhost:5000",
-        description: "Local development server",
-      },
-    ],
+ servers: [
+  {
+    url: "/",
+    description: "Current server",
+  },
+],
 
     components: {
       securitySchemes: {
