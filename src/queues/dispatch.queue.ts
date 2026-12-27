@@ -29,6 +29,9 @@ export async function enqueueDispatch(
       jobId: attemptId
         ? `dispatch-${orderId}-${attemptId}`
         : `dispatch-${orderId}`,
+      // Keep trying while no rider is free (100 tries, 5 seconds apart).
+      attempts: 100,
+      backoff: { type: "fixed", delay: 5000 },
     }
   );
 }

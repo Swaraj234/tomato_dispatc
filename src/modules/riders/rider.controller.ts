@@ -92,6 +92,20 @@ export async function updateRiderLocation(
     member: riderId,
   });
 
+  // A fresh ping restores availability, but only if the rider is on duty
+  // and has spare capacity. The database checks the conditions and writes
+  // in one statement, so no stale activeLoad value can be used.
+  await prisma.rider.updateMany({
+    where: {
+      id: riderId,
+      isOnDuty: true,
+      isAvailable: false,
+      lastSeenAt: { gte: new Date(Date.now() - 60_000) },
+      activeLoad: { lt: prisma.rider.fields.capacity },
+    },
+    data: { isAvailable: true },
+  });
+
   // Find active orders assigned to this rider
   const activeOrders = await prisma.order.findMany({
     where: {
@@ -177,41 +191,47 @@ export async function updateRiderAvailability(
     );
   }
 
-  // Require a recent location before becoming available
   if (result.data.isAvailable) {
-    const isOnline =
-      rider.lastSeenAt !== null &&
-      Date.now() - rider.lastSeenAt.getTime() <= 60_000;
+    // Require a recent location and spare capacity, checked atomically.
+    const { count } = await prisma.rider.updateMany({
+      where: {
+        id: riderId,
+        lastSeenAt: { gte: new Date(Date.now() - 60_000) },
+        activeLoad: { lt: prisma.rider.fields.capacity },
+      },
+      data: { isOnDuty: true, isAvailable: true },
+    });
 
-    if (!isOnline) {
-      throw new AppError(
-        "Send your current location before becoming available",
-        409,
-        "RIDER_OFFLINE"
-      );
-    }
+    if (count === 0) {
+      const isOnline =
+        rider.lastSeenAt !== null &&
+        Date.now() - rider.lastSeenAt.getTime() <= 60_000;
 
-    // Do not allow a rider who has reached capacity to become available
-    if (rider.activeLoad >= rider.capacity) {
+      if (!isOnline) {
+        throw new AppError(
+          "Send your current location before becoming available",
+          409,
+          "RIDER_OFFLINE"
+        );
+      }
+
       throw new AppError(
         "Rider has reached maximum capacity",
         409,
         "RIDER_CAPACITY_REACHED"
       );
     }
+  } else {
+    // The rider chose to stop. Location pings must not undo this.
+    await prisma.rider.update({
+      where: { id: riderId },
+      data: { isOnDuty: false, isAvailable: false },
+    });
   }
 
-  // Update availability in PostgreSQL
-  const updatedRider = await prisma.rider.update({
+  const updatedRider = await prisma.rider.findUniqueOrThrow({
     where: { id: riderId },
-    data: {
-      isAvailable: result.data.isAvailable,
-    },
-    select: {
-      id: true,
-      isAvailable: true,
-      lastSeenAt: true,
-    },
+    select: { id: true, isAvailable: true, lastSeenAt: true },
   });
 
   return res.status(200).json({

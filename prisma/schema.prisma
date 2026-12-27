@@ -69,6 +69,7 @@ model Rider {
   capacity    Int     @default(2)
   activeLoad  Int     @default(0)
   isAvailable Boolean @default(true)
+  isOnDuty    Boolean @default(true) // rider's own choice; presence never changes it
 
   latitude   Float?
   longitude  Float?

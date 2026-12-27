@@ -24,9 +24,32 @@ const router = Router();
  *   post:
  *     summary: Register a new user
  *     tags: [Authentication]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - email
+ *               - password
+ *               - role
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 example: customer@example.com
+ *               password:
+ *                 type: string
+ *                 example: Password123
+ *               role:
+ *                 type: string
+ *                 enum: [CUSTOMER, RESTAURANT, RIDER, ADMIN]
+ *                 example: CUSTOMER
  *     responses:
  *       201:
  *         description: Registration successful
+ *       400:
+ *         description: Invalid registration data
  */
 router.post("/register", register);
 
@@ -36,6 +59,22 @@ router.post("/register", register);
  *   post:
  *     summary: Login user
  *     tags: [Authentication]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - email
+ *               - password
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 example: customer@example.com
+ *               password:
+ *                 type: string
+ *                 example: Password123
  *     responses:
  *       200:
  *         description: Login successful

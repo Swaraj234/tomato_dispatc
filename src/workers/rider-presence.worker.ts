@@ -4,7 +4,7 @@ import { prisma } from "../config/database";
 const OFFLINE_THRESHOLD_SECONDS = 60;
 const CHECK_INTERVAL_MS = 10_000;
 
-async function checkOfflineRiders() {
+export async function checkOfflineRiders() {
   try {
     const cutoffTime = new Date(
       Date.now() - OFFLINE_THRESHOLD_SECONDS * 1000

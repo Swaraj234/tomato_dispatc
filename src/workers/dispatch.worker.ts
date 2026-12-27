@@ -1,6 +1,7 @@
 import { Worker, Job } from "bullmq";
 import IORedis from "ioredis";
 import { env } from "../config/env";
+import { AppError } from "../utils/app-error";
 import { prisma } from "../config/database";
 import { createRiderOffer } from "../modules/riders/rider-offer.service";
 import {
@@ -23,7 +24,27 @@ export function startDispatchWorker() {
 
         console.log(`[Dispatch] Processing order: ${orderId}`);
 
-        const result = await createRiderOffer(orderId);
+        let result: Awaited<ReturnType<typeof createRiderOffer>>;
+
+        try {
+          result = await createRiderOffer(orderId);
+        } catch (error) {
+          // These mean there is nothing left to do, so do not retry.
+          if (
+            error instanceof AppError &&
+            [
+              "ORDER_NOT_FOUND",
+              "ORDER_NOT_READY",
+              "ORDER_ALREADY_ASSIGNED",
+              "ACTIVE_OFFER_EXISTS",
+            ].includes(error.code)
+          ) {
+            return;
+          }
+
+          // Anything else (such as no free rider) is retried by BullMQ.
+          throw error;
+        }
 
         console.log(
           `[Dispatch] Offer ${result.offer.id} sent to rider ${result.rider.id}`

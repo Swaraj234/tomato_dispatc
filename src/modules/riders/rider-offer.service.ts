@@ -1,14 +1,89 @@
-
 import { prisma } from "../../config/database";
 import { AppError } from "../../utils/app-error";
 import { findNearbyAvailableRiders } from "./rider-dispatch.service";
 import { Prisma } from "@prisma/client";
 
 const OFFER_EXPIRY_SECONDS = 30;
+const MAX_CONFLICT_ATTEMPTS = 5;
+
+// PostgreSQL cancels one of two Serializable transactions that collide.
+// Nothing was saved, so it is safe to run the whole transaction again.
+function isWriteConflict(error: unknown) {
+  return (
+    (error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2034") ||
+    (error instanceof Error &&
+      error.message.includes("TransactionWriteConflict"))
+  );
+}
+
+async function retryOnConflict<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await run();
+    } catch (error) {
+      if (!isWriteConflict(error)) throw error;
+
+      if (attempt >= MAX_CONFLICT_ATTEMPTS) {
+        throw new AppError(
+          "Concurrent dispatch operation. Please try again.",
+          409,
+          "DISPATCH_CONFLICT"
+        );
+      }
+
+      // Short random wait so the colliding requests spread out.
+      await new Promise((resolve) =>
+        setTimeout(resolve, Math.random() * 50 * attempt)
+      );
+    }
+  }
+}
+
+// Search BEFORE opening a transaction. Searching inside it needed a second
+// database connection, which exhausted the pool under load.
+async function findRidersForOrder(orderId: string) {
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: { restaurant: true },
+  });
+
+  if (!order || order.status !== "READY" || order.assignedRiderId) {
+    return []; // The transaction below reports the exact reason.
+  }
+
+  const riders = await findNearbyAvailableRiders(
+    order.restaurant.latitude,
+    order.restaurant.longitude,
+    5
+  );
+
+  // Skip riders whose unanswered offers already fill their free space.
+  const pending = await prisma.riderOffer.groupBy({
+    by: ["riderId"],
+    where: {
+      riderId: { in: riders.map((rider) => rider.id) },
+      status: "PENDING",
+      expiresAt: { gt: new Date() },
+    },
+    _count: { _all: true },
+  });
+
+  const pendingByRider = new Map(
+    pending.map((row) => [row.riderId, row._count._all])
+  );
+
+  return riders.filter(
+    (rider) =>
+      rider.activeLoad + (pendingByRider.get(rider.id) ?? 0) < rider.capacity
+  );
+}
 
 export async function createRiderOffer(orderId: string) {
-  try {
-    const result = await prisma.$transaction(
+  const nearbyRiders = await findRidersForOrder(orderId);
+
+  return retryOnConflict(() =>
+    prisma.$transaction(
       async (tx) => {
         // 1. Lock dispatch operations for this specific order.
         // Other jobs for the same order must wait.
@@ -71,12 +146,8 @@ export async function createRiderOffer(orderId: string) {
           );
         }
 
-        // 6. Find nearby available riders.
-        const nearbyRiders = await findNearbyAvailableRiders(
-          order.restaurant.latitude,
-          order.restaurant.longitude,
-          5
-        );
+        // 6. Nearby riders were found before this transaction started.
+        // Acceptance re-checks availability and capacity atomically.
 
         // 7. Exclude riders who already received an active
         // or accepted offer for this order.
@@ -133,35 +204,23 @@ export async function createRiderOffer(orderId: string) {
         };
       },
       {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        // The per-order lock above already stops duplicate offers.
+        // ReadCommitted lets a waiting job see the latest data, and stops
+        // unrelated orders from cancelling each other.
+        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
       }
-    );
-
-    return result;
-  } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === "P2034"
-    ) {
-      throw new AppError(
-        "Concurrent dispatch operation. Please try again.",
-        409,
-        "DISPATCH_CONFLICT"
-      );
-    }
-
-    throw error;
-  }
+    )
+  );
 }
 
 export async function acceptRiderOffer(
   riderId: string,
   offerId: string
 ) {
-  const now = new Date();
+  return retryOnConflict(() => {
+    const now = new Date();
 
-  try {
-    const result = await prisma.$transaction(
+    return prisma.$transaction(
       async (tx) => {
         // 1. Find the offer.
         const offer = await tx.riderOffer.findUnique({
@@ -293,20 +352,5 @@ export async function acceptRiderOffer(
         isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
       }
     );
-
-    return result;
-  } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === "P2034"
-    ) {
-      throw new AppError(
-        "Concurrent dispatch operation. Please try again.",
-        409,
-        "DISPATCH_CONFLICT"
-      );
-    }
-
-    throw error;
-  }
+  });
 }

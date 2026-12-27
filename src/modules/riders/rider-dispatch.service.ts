@@ -4,7 +4,6 @@ import { redis } from "../../config/redis";
 
 // Search settings
 const DEFAULT_RADIUS_KM = 5;
-const MAX_RIDERS_TO_SEARCH = 100;
 const RIDER_ONLINE_THRESHOLD_SECONDS = 60;
 
 export async function findNearbyAvailableRiders(
@@ -26,8 +25,9 @@ export async function findNearbyAvailableRiders(
       unit: "km",
     },
     {
+      // No COUNT limit: full or offline riders must not use up the
+      // result slots and hide eligible riders further away.
       SORT: "ASC",
-      COUNT: MAX_RIDERS_TO_SEARCH,
     }
   );
 
