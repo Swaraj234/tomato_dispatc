@@ -1,11 +1,10 @@
-
 # Tomato Dispatch – System Architecture
 
 ## 1. Overview
 
 Tomato Dispatch is a modular backend system designed to manage food delivery operations and real-time rider assignment.
 
-The system is designed to handle approximately 50,000 orders per day in a city.
+The system is designed with a target of supporting approximately 50,000 orders per day in a city. This is an architectural target, not a verified production capacity benchmark.
 
 Its main responsibilities are:
 
@@ -33,6 +32,9 @@ Its main responsibilities are:
 | Live Tracking | Server-Sent Events | Real-time customer updates |
 | AI Support | Google Gemini API | Customer support responses |
 | Testing | Vitest | Automated tests |
+| Deployment | Render | Hosting API and background workers |
+| Database Hosting | Render PostgreSQL | Production database |
+| Redis Hosting | Render Key Value | Production Redis instance |
 
 ## 3. High-Level Architecture
 
@@ -41,19 +43,23 @@ flowchart TD
     C[Customer]
     R[Restaurant]
     D[Rider]
-    API[Express API Server]
 
-    AUTH[Authentication Middleware]
-    ORDER[Order Module]
-    RIDER[Rider Module]
-    PAYMENT[Payment Module]
-    SUPPORT[AI Support Module]
+    subgraph Render["Render Deployment"]
+        API[Express API Server]
 
-    DB[(PostgreSQL)]
-    REDIS[(Redis)]
+        AUTH[Authentication Middleware]
+        ORDER[Order Module]
+        RIDER[Rider Module]
+        PAYMENT[Payment Module]
+        SUPPORT[AI Support Module]
+
+        WORKER[Dispatch Worker]
+        PRESENCE[Rider Presence Worker]
+    end
+
+    DB[(Render PostgreSQL)]
+    REDIS[(Render Key Value Redis)]
     QUEUE[BullMQ Dispatch Queue]
-    WORKER[Dispatch Worker]
-    PRESENCE[Rider Presence Worker]
     GEMINI[Google Gemini API]
 
     C --> API
@@ -74,10 +80,11 @@ flowchart TD
     RIDER --> REDIS
     ORDER --> QUEUE
     QUEUE --> WORKER
+
     WORKER --> REDIS
     WORKER --> DB
-
     PRESENCE --> DB
+
     SUPPORT --> GEMINI
 ```
 
@@ -217,7 +224,7 @@ When a rider accepts an offer, the system performs the following operations insi
 
 The transaction uses serializable isolation.
 
-If concurrent transactions conflict, the request is rejected rather than allowing an unsafe assignment.
+If concurrent transactions conflict, the request is rejected or retried according to the transaction handling logic rather than allowing an unsafe assignment.
 
 ### 5.3 Rider Capacity
 
@@ -290,11 +297,13 @@ Job types:
 | dispatch-order | Find an eligible rider and create an offer |
 | expire-offer | Expire an unaccepted rider offer |
 
-Workers process jobs independently from the HTTP request lifecycle.
+Workers process jobs asynchronously, independently of individual HTTP request handling.
 
-This allows dispatch processing to happen asynchronously.
+In the current Render deployment, the Express API, dispatch worker, and rider presence worker run within the same Node.js service process. They are separate application responsibilities, but they are not deployed as separate Render services.
 
-A separate rider presence worker identifies inactive riders.
+The rider presence worker identifies inactive riders and updates their availability.
+
+This design keeps dispatch work out of the immediate HTTP request-response path. A future scaling improvement would be to deploy workers as separate services.
 
 ## 8. Real-Time Tracking
 
@@ -381,6 +390,12 @@ POST /api/payments/webhook
 
 The webhook uses a timestamp and signature to verify authenticity.
 
+The signature is calculated using the timestamp and raw request body:
+
+```text
+HMAC-SHA256(secret, "<timestamp>.<raw request body>")
+```
+
 Repeated webhook events must not process the same payment twice.
 
 ## 11. AI Customer Support
@@ -459,9 +474,9 @@ erDiagram
 
 ## 13. Testing Strategy
 
-The project includes automated concurrency tests and a load simulation.
+The project includes automated concurrency tests, rider availability tests, and a load simulation.
 
-### Dispatch Concurrency Tests
+### 13.1 Dispatch Concurrency Tests
 
 The tests verify:
 
@@ -470,14 +485,24 @@ The tests verify:
 - Two orders competing for a single rider.
 - Duplicate dispatch requests.
 
-Latest verified result:
+### 13.2 Rider Availability Tests
+
+The tests verify:
+
+- Rider availability after location updates.
+- Capacity enforcement during concurrent location updates.
+- Stale rider detection.
+- Rider acceptance while location updates are arriving.
+- Prevention of multiple assignments.
+
+Latest verified automated test result:
 
 ```text
-Test Files: 1 passed
-Tests:      4 passed
+Test Files: 2 passed
+Tests:      11 passed
 ```
 
-### Load Simulation
+### 13.3 Load Simulation
 
 Simulation configuration:
 
@@ -487,7 +512,7 @@ Riders:    100
 Customers: 200
 ```
 
-Verified results:
+Latest successful verified simulation results:
 
 | Metric | Result |
 |---|---:|
@@ -504,6 +529,8 @@ Simulation result:
 SIMULATION PASSED
 ```
 
+These results represent a local simulation. They do not establish that the deployed service has been benchmarked at 50,000 orders per day.
+
 ## 14. Scalability and Future Improvements
 
 Potential improvements:
@@ -516,6 +543,8 @@ Potential improvements:
 6. Introduce rate limiting and API abuse protection.
 7. Add retry policies and dead-letter queues.
 8. Add more integration tests for payment and tracking failures.
+9. Separate background workers into independently scalable deployment services.
+10. Add production load testing and performance monitoring.
 
 ## 15. Design Decisions and Trade-offs
 
@@ -529,4 +558,135 @@ Potential improvements:
 | JWT | Stateless API authentication |
 | Gemini | Natural-language customer support |
 
-The architecture separates API request handling, background processing, database persistence, and real-time communication into independent modules.
+The architecture separates API request handling, background processing, database persistence, and real-time communication into independent modules within the application.
+
+## 16. Deployment Architecture
+
+### 16.1 Hosting Platform
+
+The application is deployed using Render.
+
+The current deployment consists of:
+
+| Service | Platform | Responsibility |
+|---|---|---|
+| Backend API | Render Web Service | Express API and background workers |
+| Database | Render PostgreSQL | Persistent application data |
+| Cache and Queue | Render Key Value | Redis GEO, Pub/Sub, and BullMQ |
+| AI Provider | Google Gemini API | AI-powered customer support |
+
+The API and background workers currently run in the same Render Web Service.
+
+### 16.2 Production Architecture
+
+```mermaid
+flowchart TD
+    CLIENT[Customer / Restaurant / Rider]
+
+    subgraph RENDER["Render"]
+        API[Tomato Dispatch Web Service]
+        DISPATCH[Dispatch Worker]
+        PRESENCE[Rider Presence Worker]
+        DB[(PostgreSQL)]
+        REDIS[(Redis / Key Value)]
+    end
+
+    GEMINI[Google Gemini API]
+
+    CLIENT -->|HTTPS Requests| API
+    API -->|Database Queries| DB
+    API -->|Queue Jobs and Location Events| REDIS
+
+    REDIS -->|Dispatch Jobs| DISPATCH
+    DISPATCH --> DB
+    DISPATCH --> REDIS
+
+    PRESENCE --> DB
+
+    API -->|AI Support Requests| GEMINI
+```
+
+### 16.3 Environment Configuration
+
+The production application uses environment variables for configuration.
+
+Important variables:
+
+```env
+NODE_ENV=production
+PORT=5000
+
+DATABASE_URL=your_postgresql_connection_string
+REDIS_URL=your_redis_connection_string
+
+JWT_SECRET=your_secure_jwt_secret
+WEBHOOK_SECRET=your_webhook_secret
+
+GEMINI_API_KEY=your_gemini_api_key
+
+ENABLE_EVAL_ENDPOINTS=true
+```
+
+Actual credentials are configured in the Render environment settings and must not be committed to GitHub.
+
+The `.env.example` file contains placeholders only.
+
+### 16.4 Deployment Commands
+
+Build command:
+
+```bash
+npm install --include=dev && npx prisma generate && npm run build
+```
+
+Start command:
+
+```bash
+npx prisma migrate deploy && npm start
+```
+
+Database migrations are applied before the application starts.
+
+### 16.5 Production URLs
+
+Backend API:
+
+https://tomato-dispatch-a8mh.onrender.com
+
+Swagger API documentation:
+
+https://tomato-dispatch-a8mh.onrender.com/docs/
+
+Health check:
+
+https://tomato-dispatch-a8mh.onrender.com/api/health
+
+The health endpoint reports the health of the application and its database and Redis connections.
+
+### 16.6 Deployment Considerations
+
+- Production secrets are stored in Render environment variables.
+- Database migrations are applied during deployment.
+- The health endpoint can be used for service health checks.
+- PostgreSQL stores persistent application data.
+- Redis provides queue, location, and event functionality.
+- The API and workers currently share one service process.
+- Independent worker deployment is a future scaling improvement.
+
+---
+
+## Conclusion
+
+Tomato Dispatch uses a modular backend architecture with PostgreSQL transactions, Redis GEO, BullMQ, JWT authentication, Server-Sent Events, and Google Gemini.
+
+The main design priorities are:
+
+- Preventing duplicate rider assignments.
+- Enforcing rider delivery capacity.
+- Finding nearby available riders.
+- Processing dispatch jobs asynchronously.
+- Providing real-time order tracking.
+- Handling payment webhooks safely.
+- Providing AI support using actual order information.
+
+The project includes automated concurrency and availability tests, a local 200-order simulation, and a deployed backend API with Swagger documentation.
