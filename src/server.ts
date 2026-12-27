@@ -28,7 +28,7 @@ async function startServer() {
     const dispatchWorker = startDispatchWorker();
 
     // Start Express server
-    const server = app.listen(env.PORT, () => {
+const server = app.listen(env.PORT, "0.0.0.0", () => {
       console.log(
         `Tomato Dispatch API running on port ${env.PORT}`
       );
