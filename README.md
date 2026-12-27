@@ -1,116 +1,198 @@
+# Tomato Dispatch Backend
 
-# Tomato Dispatch – Real-Time Food Delivery Backend
+A real-time food delivery dispatch backend built with **Node.js, TypeScript, Express, PostgreSQL, Redis, and BullMQ**. It manages orders, payments, rider availability, automated rider assignment, and live order tracking.
 
-A real-time food delivery backend built using Node.js, TypeScript, Express, PostgreSQL, Prisma, Redis, and BullMQ.
+## Live Deployment
 
-Tomato Dispatch manages food delivery orders, discovers nearby riders, handles concurrent rider assignments, enforces rider capacity, and provides real-time order tracking.
+- **Live API:** https://tomato-dispatch-a8mh.onrender.com
+- **Swagger API Documentation:** https://tomato-dispatch-a8mh.onrender.com/docs/
+- **Health Check:** https://tomato-dispatch-a8mh.onrender.com/api/health
+- **GitHub Repository:** https://github.com/Swaraj234/tomato_dispatc
 
-The system is designed around the requirements of a food delivery platform handling approximately 50,000 orders per day in a city.
+## Project Overview
 
----
+Tomato Dispatch is a backend system designed to coordinate food delivery operations.
 
-## 1. Features
+When an order becomes ready, the dispatch system finds an available rider based on location and capacity. Rider offers are processed asynchronously through a job queue to avoid blocking HTTP requests.
 
-### Authentication and Authorization
-- JWT-based authentication.
-- Role-based access control.
-- Supported roles:
-  - CUSTOMER
-  - RESTAURANT
-  - RIDER
-  - ADMIN
-- Password hashing.
-- Request validation using Zod.
+The system also supports payment verification, rider location updates, and real-time customer tracking using Server-Sent Events (SSE).
 
-### Order Management
-- Create customer orders.
-- Idempotent order creation using `Idempotency-Key`.
-- Order status management.
-- Order history and event tracking.
-- Validation of legal order state transitions.
-- Rider dispatch triggered when an order becomes READY.
+## Key Features
 
-### Rider Management
-- Rider GPS location updates.
-- Rider availability management.
-- Rider capacity management.
-- Automatic offline detection for inactive riders.
-- Active delivery workload tracking.
+- **Authentication and Authorization:** JWT-based authentication with Customer, Restaurant, Rider, and Admin roles.
+- **Order Management:** Create orders, retrieve order details, and manage order status transitions.
+- **Idempotency:** Prevents duplicate order creation using the `Idempotency-Key` header.
+- **Asynchronous Dispatch:** BullMQ processes rider assignment jobs through Redis.
+- **Nearest Rider Assignment:** Finds available riders using Redis GEO location data.
+- **Rider Capacity Management:** Prevents riders from accepting orders beyond their capacity.
+- **Offer Expiration:** Rider offers have a 30-second acceptance window.
+- **Location Tracking:** Stores rider location updates and detects inactive riders.
+- **Real-Time Tracking:** SSE provides order status and rider location updates.
+- **Payment Webhooks:** Verifies payment webhook signatures using HMAC-SHA256 and supports idempotent processing.
+- **AI Customer Support:** Uses Gemini to generate responses grounded in actual order information retrieved from the database.
+- **API Documentation:** Swagger UI provides interactive API documentation.
 
-### Intelligent Rider Dispatch
-- Redis GEO-based nearby rider discovery.
-- Nearest eligible rider selection.
-- Rider offers with 30-second expiration.
-- Automatic dispatch retry after offer expiration.
-- Prevention of duplicate order assignments.
-- Prevention of rider capacity violations.
-- Background dispatch processing using BullMQ.
-- PostgreSQL transactions for concurrency safety.
-
-### Real-Time Order Tracking
-- Server-Sent Events (SSE).
-- Live rider location updates.
-- Order status updates.
-- Estimated delivery time calculation.
-- Tracking connection cleanup after order completion.
-
-### Payment Processing
-- Mock payment provider.
-- HMAC-SHA256 webhook signature verification.
-- Idempotent webhook event processing.
-- Payment status management.
-
-### AI Customer Support
-- Google Gemini API integration.
-- Answers customer questions using actual order information.
-- Retrieves order status and delivery information.
-- Provides estimated delivery time.
-- Identifies potential delivery delays.
-
-### Evaluation and Load Simulation
-- Evaluation actor creation endpoint.
-- 200-order and 100-rider load simulation.
-- Automated dispatch concurrency tests.
-- Rider availability and capacity tests.
-
----
-
-## 2. Technology Stack
+## Technology Stack
 
 | Technology | Purpose |
 |---|---|
-| Node.js | Backend runtime |
-| TypeScript | Type-safe development |
-| Express.js | REST API framework |
-| PostgreSQL | Relational database |
-| Prisma ORM | Database management |
-| Redis | Geospatial rider discovery |
-| BullMQ | Background job processing |
+| Node.js | Runtime |
+| TypeScript | Type safety |
+| Express.js | REST API |
+| PostgreSQL | Primary database |
+| Prisma ORM | Database access and migrations |
+| Redis | Location indexing and queue storage |
+| BullMQ | Background dispatch processing |
 | JWT | Authentication |
 | Zod | Request validation |
-| Vitest | Automated testing |
+| Server-Sent Events | Real-time order tracking |
 | Google Gemini API | AI customer support |
+| Vitest | Automated testing |
+| Render | Deployment |
 
----
+## Architecture
 
-## 3. Project Structure
+The backend follows a modular architecture.
+
+```text
+                  Client Applications
+                          |
+                          v
+                   Express REST API
+                          |
+             +------------+------------+
+             |            |            |
+             v            v            v
+         Auth Module  Order Module  Rider Module
+             |            |            |
+             +------------+------------+
+                          |
+                          v
+                     PostgreSQL
+                          |
+                          |
+                    Redis / BullMQ
+                          |
+                          v
+                   Dispatch Worker
+                          |
+                          v
+                  Rider Assignment
+                          |
+                          v
+                   SSE Tracking
+                          |
+                          v
+                       Customer
+```
+
+### Dispatch Workflow
+
+1. Customer creates an order.
+2. Order is stored in PostgreSQL.
+3. When the restaurant marks the order as ready, a dispatch job is queued.
+4. BullMQ processes the dispatch job asynchronously.
+5. Redis GEO helps identify nearby available riders.
+6. The system creates a rider offer.
+7. The rider can accept the offer within 30 seconds.
+8. Database transactions and concurrency controls protect against duplicate assignments and capacity violations.
+9. Customers can track order status and rider location through SSE.
+
+## API Endpoints
+
+Base URL:
+
+```text
+https://tomato-dispatch-a8mh.onrender.com
+```
+
+### Authentication
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/auth/register` | Register a user |
+| POST | `/api/auth/login` | Login |
+| GET | `/api/auth/me` | Get authenticated user |
+
+### Orders
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/orders` | Create an order |
+| GET | `/api/orders/:id` | Get order details |
+| POST | `/api/orders/:id/status` | Update order status |
+| GET | `/api/orders/:id/track` | Track order using SSE |
+
+Order creation requires an `Idempotency-Key` header.
+
+### Riders
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/riders/:id/location` | Update rider location |
+| PATCH | `/api/riders/:id/availability` | Update rider availability |
+| GET | `/api/riders/:id/offers` | Get pending offers |
+| POST | `/api/riders/:id/offers/:offerId/accept` | Accept rider offer |
+
+### Payments
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/payments/:orderId` | Initiate payment |
+| POST | `/api/payments/webhook` | Process signed payment webhook |
+
+### AI Support
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/support/ask` | Ask AI support about an order |
+
+### Evaluation
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/eval/actors` | Generate test customers, restaurants, and riders |
+
+The evaluation endpoint is controlled by the `ENABLE_EVAL_ENDPOINTS` environment variable.
+
+For request schemas, authentication requirements, and response examples, visit the [Swagger documentation](https://tomato-dispatch-a8mh.onrender.com/docs/).
+
+## Order Lifecycle
+
+Orders follow these status transitions:
+
+```text
+PLACED
+   |
+   v
+ACCEPTED
+   |
+   v
+READY
+   |
+   v
+PICKED_UP
+   |
+   v
+DELIVERED
+```
+
+Cancellation is handled according to the application's state transition rules.
+
+## Project Structure
 
 ```text
 tomato-dispatch/
 │
-├── prisma/
-│   ├── migrations/
-│   └── schema.prisma
-│
-├── scripts/
-│   ├── load-simulator.ts
-│   ├── create-load-orders.ts
-│   └── check-load-orders.ts
-│
 ├── src/
 │   ├── config/
+│   │   ├── database.ts
+│   │   ├── env.ts
+│   │   └── redis.ts
 │   │
 │   ├── middleware/
+│   │   ├── auth.middleware.ts
+│   │   └── error.middleware.ts
 │   │
 │   ├── modules/
 │   │   ├── auth/
@@ -121,75 +203,76 @@ tomato-dispatch/
 │   │   └── eval/
 │   │
 │   ├── queues/
+│   │   └── dispatch.queue.ts
 │   │
 │   ├── routes/
-│   │
-│   ├── utils/
+│   │   └── health.routes.ts
 │   │
 │   ├── workers/
+│   │   ├── dispatch.worker.ts
+│   │   └── rider-presence.worker.ts
 │   │
+│   ├── utils/
 │   ├── app.ts
 │   └── server.ts
+│
+├── prisma/
+│   └── schema.prisma
+│
+├── scripts/
+│   ├── load-simulator.ts
+│   ├── create-load-orders.ts
+│   └── check-load-orders.ts
 │
 ├── tests/
 │   ├── setup.ts
 │   ├── dispatch-concurrency.test.ts
 │   └── rider-availability.test.ts
 │
-├── .env.example
-├── .gitignore
 ├── ARCHITECTURE.md
 ├── README.md
+├── .env.example
 ├── package.json
-├── prisma.config.ts
-└── vitest.config.ts
+└── tsconfig.json
 ```
 
----
-
-## 4. Getting Started
+## Getting Started
 
 ### Prerequisites
 
-Install the following:
+- Node.js
+- npm
+- PostgreSQL
+- Redis
+- Git
+- Google Gemini API key
 
-- Node.js 20.19+ or a compatible newer version.
-- PostgreSQL.
-- Redis.
-- npm.
-
-### Step 1: Clone the repository
+### 1. Clone the Repository
 
 ```bash
-git clone YOUR_GITHUB_REPOSITORY_URL
+git clone https://github.com/Swaraj234/tomato_dispatc.git
 
-cd tomato-dispatch
+cd tomato_dispatc
 ```
 
-### Step 2: Install dependencies
+### 2. Install Dependencies
 
 ```bash
 npm install
 ```
 
-### Step 3: Configure environment variables
+### 3. Configure Environment Variables
 
-Create a `.env` file in the project root.
-
-Use `.env.example` as a reference.
-
-Example:
+Create a `.env` file in the project root using `.env.example` as a reference.
 
 ```env
 NODE_ENV=development
 PORT=5000
 
-DATABASE_URL=postgresql://USER:PASSWORD@localhost:5433/tomato_dispatch
-
-REDIS_URL=redis://localhost:6379
+DATABASE_URL=your_postgresql_connection_url
+REDIS_URL=your_redis_connection_url
 
 JWT_SECRET=your_jwt_secret
-
 WEBHOOK_SECRET=your_webhook_secret
 
 ENABLE_EVAL_ENDPOINTS=true
@@ -197,41 +280,33 @@ ENABLE_EVAL_ENDPOINTS=true
 GEMINI_API_KEY=your_gemini_api_key
 ```
 
-Replace the example values with your actual local configuration.
+Never commit your actual `.env` file, database passwords, JWT secrets, or API keys.
 
-**Important:** Never commit `.env`, database passwords, JWT secrets, webhook secrets, or API keys to GitHub.
-
-### Step 4: Start PostgreSQL and Redis
-
-Ensure PostgreSQL and Redis are running before starting the application.
-
-### Step 5: Apply database migrations
-
-```bash
-npx prisma migrate deploy
-```
-
-### Step 6: Generate Prisma Client
+### 4. Generate Prisma Client
 
 ```bash
 npx prisma generate
 ```
 
-### Step 7: Start the development server
+### 5. Run Database Migrations
+
+For an existing migration history:
+
+```bash
+npx prisma migrate deploy
+```
+
+### 6. Start the Development Server
 
 ```bash
 npm run dev
 ```
 
-The backend will run at:
+The API will run at:
 
 ```text
 http://localhost:5000
 ```
-
----
-
-## 5. API Documentation
 
 Swagger documentation:
 
@@ -239,270 +314,44 @@ Swagger documentation:
 http://localhost:5000/docs
 ```
 
-### Authentication APIs
+## Testing
 
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/auth/register` | Register a user |
-| POST | `/api/auth/login` | Authenticate a user |
-| GET | `/api/auth/me` | Get current authenticated user |
-
-### Order APIs
-
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/orders` | Create an order |
-| POST | `/api/orders/:id/status` | Update order status |
-| GET | `/api/orders/:id` | Get order details |
-| GET | `/api/orders/:id/track` | Track an order using SSE |
-
-### Rider APIs
-
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/riders/:id/location` | Update rider location |
-| GET | `/api/riders/:id/offers` | Get rider offers |
-| POST | `/api/riders/:id/offers/:offerId/accept` | Accept an offer |
-
-### Payment APIs
-
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/payments/webhook` | Process payment webhook |
-
-### AI Support APIs
-
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/support/ask` | Ask an order-related question |
-
-### Evaluation APIs
-
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/eval/actors` | Generate evaluation actors |
-
-The evaluation endpoint is controlled by:
-
-```env
-ENABLE_EVAL_ENDPOINTS=true
-```
-
-Keep evaluation endpoints disabled in production unless required by the evaluator.
-
----
-
-## 6. Order Lifecycle
-
-The order lifecycle is:
-
-```text
-PENDING_PAYMENT
-       |
-       | Payment successful
-       v
-    PLACED
-       |
-       v
-   ACCEPTED
-       |
-       v
-     READY
-       |
-       | Rider dispatch
-       v
-   PICKED_UP
-       |
-       v
-   DELIVERED
-```
-
-Orders may also be cancelled where permitted by the implemented order state machine.
-
----
-
-## 7. Rider Dispatch Workflow
-
-When a restaurant marks an order READY:
-
-1. A dispatch job is added to BullMQ.
-2. The dispatch worker receives the job.
-3. Redis GEO searches for nearby riders.
-4. PostgreSQL validates rider availability and capacity.
-5. The nearest eligible rider is selected.
-6. A rider offer is created.
-7. The rider has 30 seconds to accept.
-8. If accepted, the order is assigned atomically.
-9. If the offer expires, the system searches for another eligible rider.
-
-### Concurrency Safety
-
-The system uses PostgreSQL transactions and conditional updates to protect against:
-
-- Duplicate order assignments.
-- Multiple riders accepting the same offer.
-- Riders exceeding their delivery capacity.
-- Duplicate active offers for the same order.
-
-The rider capacity condition is:
-
-```text
-activeLoad <= capacity
-```
-
----
-
-## 8. Real-Time Tracking
-
-The backend provides live order tracking using Server-Sent Events.
-
-Endpoint:
-
-```http
-GET /api/orders/:id/track
-```
-
-Customers can receive:
-
-- Initial rider location.
-- Live location updates.
-- Order status updates.
-- Estimated delivery time.
-- Heartbeat events.
-
-Redis Pub/Sub is used to distribute tracking events.
-
----
-
-## 9. ETA Calculation
-
-The current ETA implementation uses:
-
-- Haversine distance calculation.
-- Road-distance multiplier of 1.3.
-- Assumed average speed of 25 km/h.
-
-Calculation:
-
-```text
-Estimated Road Distance =
-    Straight-line Distance × 1.3
-
-ETA in Minutes =
-    (Estimated Road Distance / Average Speed) × 60
-```
-
-ETA is an approximation and does not currently include real-time traffic information.
-
----
-
-## 10. AI Customer Support
-
-Endpoint:
-
-```http
-POST /api/support/ask
-```
-
-The AI support module retrieves real order information from PostgreSQL before sending relevant context to Google Gemini.
-
-It can answer questions about:
-
-- Current order status.
-- Estimated delivery time.
-- Rider availability.
-- Potential delivery delays.
-- Order progress.
-
-The AI is instructed not to invent order status, rider location, or ETA.
-
-Delay explanations are estimates based on order events and elapsed time, not independently confirmed operational causes.
-
----
-
-## 11. Testing
-
-The project uses Vitest for automated testing.
-
-### Run all automated tests
+Run automated tests:
 
 ```bash
 npm test
 ```
 
-### Run TypeScript build verification
+Build the project:
 
 ```bash
 npm run build
 ```
 
-### Dispatch Concurrency Tests
+Run the load simulator:
 
-File:
-
-`tests/dispatch-concurrency.test.ts`
-
-The test suite verifies:
-
-1. Prevents two simultaneous acceptances of the same rider offer.
-2. Prevents two different orders from exceeding rider capacity.
-3. Prevents duplicate offers for the same order.
-4. Prevents duplicate order assignment when multiple dispatch requests compete.
-
-### Rider Availability Tests
-
-File:
-
-`tests/rider-availability.test.ts`
-
-The test suite verifies:
-
-1. Rider availability restoration after concurrent location pings.
-2. A full rider remains unavailable after a location ping and availability update.
-3. Stale riders are marked offline.
-4. Active riders are not incorrectly marked offline while location pings arrive.
-5. A full rider cannot become available during concurrent pings and offer acceptance.
-6. Only one rider receives an order when two riders compete.
-7. Rider availability and capacity behavior under concurrent operations.
-
-### Latest Verified Automated Test Results
-
-| Test Suite | Tests Passed |
-|---|---:|
-| Dispatch concurrency | 4 |
-| Rider availability | 7 |
-| **Total** | **11** |
-
-Latest test output:
-
-```text
-Test Files: 2 passed
-Tests:      11 passed
+```bash
+npx tsx scripts/load-simulator.ts
 ```
 
----
+### Verified Local Test Results
 
-## 12. Load Simulation Results
+| Test | Result |
+|---|---|
+| Dispatch concurrency tests | 4 passed |
+| Rider availability tests | 7 passed |
+| Total automated tests | 11 passed |
+| TypeScript production build | Passed |
+| 200-order load simulation | Passed |
 
-A separate load simulation was successfully executed.
+### Load Simulation Results
 
-### Simulation Configuration
-
-| Component | Count |
-|---|---:|
-| Orders | 200 |
-| Riders | 100 |
-| Customers | 200 |
-| Restaurants | 1 |
-
-The simulation includes rider location updates, order preparation, dispatch processing, and concurrent offer acceptance.
-
-### Verified Results
+The local simulation tested 200 orders and 100 riders.
 
 | Metric | Result |
 |---|---:|
-| Total orders | 200 |
-| Assigned orders | 200 |
+| Orders prepared | 200 |
+| Orders assigned | 200 |
 | Unassigned orders | 0 |
 | Accepted offers | 200 |
 | Orders with multiple accepted offers | 0 |
@@ -510,86 +359,66 @@ The simulation includes rider location updates, order preparation, dispatch proc
 | Maximum rider active load | 2 |
 | Rider capacity violations | 0 |
 
-### Simulation Status
+**Simulation result: PASSED**
 
-**PASSED**
+These results are from local testing and do not represent a production test at 50,000 orders per day.
 
-```text
-Orders prepared: 200
-Orders assigned: 200
-Total orders: 200
-Unassigned orders: 0
-Accepted offers: 200
-Orders with multiple accepted offers: 0
-Riders used: 100/100
-Maximum rider active load: 2
-Rider capacity violations: 0
+## Deployment
 
-SIMULATION PASSED
-```
+The backend is deployed using Render.
 
----
+The deployment includes:
 
-## 13. Architecture Documentation
+- Render Web Service for the Express API and background workers.
+- Render PostgreSQL for persistent application data.
+- Render Key Value for Redis-compatible queue and location storage.
+- Environment variables for database connections, authentication, payment verification, and Gemini API access.
 
-For a detailed explanation of the backend architecture, database relationships, dispatch workflow, concurrency handling, Redis GEO, BullMQ, SSE tracking, and AI support, see:
+The server starts the database connection, Redis connection, dispatch worker, rider presence worker, and Express application.
 
-`ARCHITECTURE.md`
+## AI Usage Log
 
----
+Google Gemini API is used in the AI customer support module.
 
-## 14. Deployment
+The support workflow:
 
-Backend URL:
+1. Receives a customer's question about an order.
+2. Retrieves relevant order information from PostgreSQL.
+3. Supplies the retrieved order information to Gemini as context.
+4. Generates a response grounded in the available order data.
+5. Uses the support logic to avoid inventing order statuses or delivery information.
 
-```text
-ADD_YOUR_DEPLOYED_BACKEND_URL_HERE
-```
+AI is used for customer support responses, not for making authoritative order or payment state changes.
 
-Swagger documentation:
+## Documentation
 
-```text
-ADD_YOUR_DEPLOYED_BACKEND_URL_HERE/docs
-```
+- [Live Swagger API Documentation](https://tomato-dispatch-a8mh.onrender.com/docs/)
+- [GitHub Repository](https://github.com/Swaraj234/tomato_dispatc)
+- [Architecture Documentation](./ARCHITECTURE.md)
 
-Configure the following environment variables in your deployment platform:
+## Future Improvements
 
-- DATABASE_URL
-- REDIS_URL
-- JWT_SECRET
-- WEBHOOK_SECRET
-- GEMINI_API_KEY
-- ENABLE_EVAL_ENDPOINTS
+- Add production-scale load testing for larger order volumes.
+- Improve ETA calculation using route and traffic information.
+- Add more comprehensive production integration tests.
+- Add operational monitoring and queue dashboards.
+- Improve dispatch optimization and batching.
 
-Do not expose credentials in source code or public repositories.
+## Security
 
----
+- Passwords are hashed before storage.
+- Protected endpoints use JWT authentication.
+- Request data is validated.
+- Payment webhooks use HMAC-SHA256 signature verification.
+- Sensitive configuration is stored in environment variables.
+- Database operations use transactions for concurrency-sensitive operations.
 
-## 15. Future Improvements
+## Author
 
-Potential improvements include:
+**Swaraj Deshmukh**
 
-- Traffic-aware ETA calculation.
-- Rider batching and route optimization.
-- PostGIS-based geospatial queries.
-- Transactional outbox for reliable event publishing.
-- Structured logging and monitoring.
-- Distributed tracing.
-- Rate limiting.
-- Dead-letter queue handling.
-- Additional integration and failure-recovery tests.
+GitHub: https://github.com/Swaraj234
 
 ---
 
-## 16. Author
-
-Tomato Dispatch is a backend engineering project demonstrating:
-
-- REST API development.
-- Database design.
-- Geospatial rider discovery.
-- Concurrent order assignment.
-- Background job processing.
-- Real-time communication.
-- Payment webhook verification.
-- AI-powered customer support.
+*Tomato Dispatch — Backend system for asynchronous food delivery dispatch and real-time order tracking.*
