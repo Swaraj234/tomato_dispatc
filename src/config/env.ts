@@ -17,6 +17,8 @@ const envSchema = z.object({
 
   WEBHOOK_SECRET: z.string().min(1),
 
+  GEMINI_API_KEY: z.string().min(1),
+
   ENABLE_EVAL_ENDPOINTS: z
     .enum(["true", "false"])
     .default("false"),

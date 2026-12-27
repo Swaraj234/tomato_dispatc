@@ -4,6 +4,10 @@ import { z } from "zod";
 export const createOrderSchema = z.object({
   restaurantId: z.string().uuid(),
 
+  // Customer's delivery location
+  deliveryLatitude: z.number().min(-90).max(90),
+  deliveryLongitude: z.number().min(-180).max(180),
+
   items: z.array(
     z.object({
       menuItemId: z.string().uuid(),

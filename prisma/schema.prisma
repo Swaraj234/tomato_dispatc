@@ -23,6 +23,20 @@ enum OrderStatus {
   CANCELLED
 }
 
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+enum RiderOfferStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  CANCELLED
+}
+
 model User {
   id           String   @id @default(uuid())
   email        String   @unique
@@ -50,21 +64,36 @@ model Restaurant {
 }
 
 model Rider {
-  id          String    @id @default(uuid())
-  userId      String    @unique
-  capacity    Int       @default(2)
-  activeLoad  Int       @default(0)
-  isAvailable Boolean   @default(true)
-  lastSeenAt  DateTime?
-  createdAt   DateTime  @default(now())
+  id          String  @id @default(uuid())
+  userId      String  @unique
+  capacity    Int     @default(2)
+  activeLoad  Int     @default(0)
+  isAvailable Boolean @default(true)
+
+  latitude   Float?
+  longitude  Float?
+  lastSeenAt DateTime?
+
+  createdAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id])
+
+  // Orders currently assigned to this rider
+  assignedOrders Order[] @relation("AssignedRiderOrders")
+
+  // Offers received by this rider
+  offers RiderOffer[]
 }
 
 model Order {
-  id             String      @id @default(uuid())
-  customerId     String
-  restaurantId   String
+  id              String  @id @default(uuid())
+  customerId      String
+  restaurantId    String
+  assignedRiderId String?
+
+  deliveryLatitude  Float?
+  deliveryLongitude Float?
+
   status         OrderStatus @default(PENDING_PAYMENT)
   total          Decimal     @db.Decimal(10, 2)
   idempotencyKey String
@@ -72,14 +101,19 @@ model Order {
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
 
-  customer   User         @relation("CustomerOrders", fields: [customerId], references: [id])
-  restaurant Restaurant   @relation(fields: [restaurantId], references: [id])
-  items      OrderItem[]
-  events     OrderEvent[]
+  customer      User       @relation("CustomerOrders", fields: [customerId], references: [id])
+  restaurant    Restaurant @relation(fields: [restaurantId], references: [id])
+  assignedRider Rider?     @relation("AssignedRiderOrders", fields: [assignedRiderId], references: [id])
+
+  items       OrderItem[]
+  events      OrderEvent[]
+  payment     Payment?
+  riderOffers RiderOffer[]
 
   @@unique([customerId, idempotencyKey])
   @@index([restaurantId, status])
   @@index([customerId, createdAt])
+  @@index([assignedRiderId])
 }
 
 model OrderItem {
@@ -118,4 +152,39 @@ model MenuItem {
   orderItems OrderItem[]
 
   @@index([restaurantId, isAvailable])
+}
+
+model Payment {
+  id                String        @id @default(uuid())
+  orderId           String        @unique
+  amount            Decimal       @db.Decimal(10, 2)
+  currency          String        @default("INR")
+  status            PaymentStatus @default(PENDING)
+  provider          String        @default("MOCK")
+  providerPaymentId String?       @unique
+  webhookEventId    String?       @unique
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id])
+}
+
+model RiderOffer {
+  id      String           @id @default(uuid())
+  orderId String
+  riderId String
+  status  RiderOfferStatus @default(PENDING)
+
+  expiresAt   DateTime
+  respondedAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  rider Rider @relation(fields: [riderId], references: [id])
+
+  @@index([riderId, status])
+  @@index([orderId, status])
+  @@index([expiresAt])
 }

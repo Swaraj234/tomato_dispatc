@@ -1,7 +1,7 @@
 
 import app from "./app";
-
 import { env } from "./config/env";
+import { startDispatchWorker } from "./workers/dispatch.worker";
 
 import {
   connectDatabase,
@@ -13,6 +13,8 @@ import {
   disconnectRedis,
 } from "./config/redis";
 
+import { startRiderPresenceWorker } from "./workers/rider-presence.worker";
+
 async function startServer() {
   try {
     // Connect PostgreSQL
@@ -20,6 +22,10 @@ async function startServer() {
 
     // Connect Redis
     await connectRedis();
+
+    // Start rider presence monitoring
+    const riderPresenceInterval = startRiderPresenceWorker();
+    const dispatchWorker = startDispatchWorker();
 
     // Start Express server
     const server = app.listen(env.PORT, () => {
@@ -40,8 +46,13 @@ async function startServer() {
 
       console.log("Shutting down server...");
 
+      // Stop background worker
+      clearInterval(riderPresenceInterval);
+
       server.close(async () => {
+       
         try {
+          await dispatchWorker.close();
           await disconnectRedis();
           await disconnectDatabase();
 
